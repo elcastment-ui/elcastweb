@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Admin | Elcastment</title>
+<link rel="icon" href="/assets/img/logo-elcastment-kecil.webp">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>tailwind.config={theme:{extend:{colors:{navy:'#08385B',orange:'#F18613'},fontFamily:{sans:['Plus Jakarta Sans','sans-serif']}}}}</script>
+<script src="/assets/app.js"></script>
+<style>body{font-family:'Plus Jakarta Sans',sans-serif;background:#f1f5f9;color:#0f172a}</style>
+</head>
+<body class="min-h-screen pb-24">
+<div id="elc-header"></div>
+
+<main class="max-w-3xl mx-auto px-4 py-5">
+  <div class="flex items-center justify-between mb-4">
+    <h1 class="text-2xl font-extrabold text-navy">Panel Admin</h1>
+    <button id="segarkan" class="text-sm font-semibold text-navy bg-white border border-slate-200 rounded-full px-4 py-2"><i class="fa-solid fa-rotate mr-1"></i>Muat ulang</button>
+  </div>
+  <p id="galat" hidden class="mb-4"></p>
+  <p id="info" hidden class="mb-4"></p>
+
+  <div id="ringkasan" class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-5"></div>
+
+  <nav class="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 sm:static sm:bg-transparent sm:border-0 sm:mb-4" aria-label="Menu admin">
+    <div class="max-w-3xl mx-auto grid grid-cols-3 sm:flex sm:gap-2" role="tablist">
+      <button data-tab="verifikasi" role="tab" class="tab py-3 sm:py-2 sm:px-4 sm:rounded-full text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center gap-1 sm:gap-2"><i class="fa-solid fa-circle-check"></i><span>Verifikasi <span data-hitung="verifikasi"></span></span></button>
+      <button data-tab="pendaftar" role="tab" class="tab py-3 sm:py-2 sm:px-4 sm:rounded-full text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center gap-1 sm:gap-2"><i class="fa-solid fa-user-plus"></i><span>Pendaftar <span data-hitung="pendaftar"></span></span></button>
+      <button data-tab="pelanggan" role="tab" class="tab py-3 sm:py-2 sm:px-4 sm:rounded-full text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center gap-1 sm:gap-2"><i class="fa-solid fa-users"></i><span>Pelanggan</span></button>
+    </div>
+  </nav>
+
+  <section data-panel="verifikasi" class="panel space-y-3"></section>
+  <section data-panel="pendaftar" class="panel space-y-3" hidden></section>
+  <section data-panel="pelanggan" class="panel" hidden>
+    <div class="flex flex-col sm:flex-row gap-2 mb-3">
+      <label for="cari" class="sr-only">Cari pelanggan</label>
+      <input id="cari" placeholder="Cari ID, nama, email, paket..." class="flex-1 border-2 border-slate-200 rounded-xl px-4 py-2.5 bg-white">
+      <label for="filter" class="sr-only">Filter status</label>
+      <select id="filter" class="border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white">
+        <option value="">Semua status</option><option value="Active">Aktif</option><option value="tempo">Jatuh tempo</option>
+        <option value="Suspend">Ditangguhkan</option><option value="Inactive">Berhenti</option>
+      </select>
+    </div>
+    <div id="daftar-pelanggan" class="space-y-2"></div>
+  </section>
+</main>
+
+<script>
+(async function () {
+  const $ = (id) => document.getElementById(id);
+  const sesi = await ELC.header("admin");
+  if (!sesi || !sesi.masuk) { location.replace("/masuk?ke=/admin"); return; }
+  if (!sesi.admin) { ELC.pesan($("galat"), "Akun " + sesi.email + " bukan admin."); return; }
+
+  let D = null, tabAktif = ELC.qs("tab") || "verifikasi";
+  const E = ELC.esc;
+  const inputCls = "w-full border-2 border-slate-200 rounded-xl px-3 py-2.5 bg-white text-sm";
+
+  function bukaTab(nama) {
+    tabAktif = nama;
+    document.querySelectorAll(".tab").forEach((t) => {
+      const aktif = t.dataset.tab === nama;
+      t.setAttribute("aria-selected", aktif);
+      t.className = t.className.replace(/ ?(text-orange|text-slate-500|sm:bg-navy|sm:text-white|sm:bg-white)/g, "") +
+        (aktif ? " text-orange sm:bg-navy sm:text-white" : " text-slate-500 sm:bg-white");
+    });
+    document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.dataset.panel !== nama; });
+  }
+  document.querySelectorAll(".tab").forEach((t) => t.onclick = () => bukaTab(t.dataset.tab));
+
+  async function aksi(btn, body, konfirmasi) {
+    if (konfirmasi && !confirm(konfirmasi)) return;
+    ELC.pesan($("info"), ""); ELC.pesan($("galat"), "");
+    ELC.sibuk(btn, true);
+    try {
+      const r = await ELC.api("/api/admin", body);
+      await muat();
+      ELC.pesan($("info"), r.pesan || "Berhasil.", "ok");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (e) {
+      ELC.sibuk(btn, false);
+      ELC.pesan($("galat"), e.message);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (e.status === 409) muat();
+    }
+  }
+
+  function renderRingkasan() {
+    const r = D.ringkasan;
+    const tile = (label, n, warna) => '<div class="bg-white rounded-2xl border border-slate-100 p-3"><p class="text-xs text-slate-500">' + label + '</p><p class="text-2xl font-extrabold ' + warna + '">' + n + "</p></div>";
+    $("ringkasan").innerHTML = tile("Menunggu verifikasi", r.verifikasi, r.verifikasi ? "text-orange" : "text-navy") +
+      tile("Pendaftar sudah bayar", r.pendaftar, r.pendaftar ? "text-orange" : "text-navy") + tile("Pelanggan aktif", r.aktif, "text-navy") +
+      tile("Jatuh tempo", r.jatuhTempo, "text-navy") + tile("Ditangguhkan", r.suspend, "text-navy");
+    document.querySelector('[data-hitung="verifikasi"]').textContent = r.verifikasi ? "(" + r.verifikasi + ")" : "";
+    document.querySelector('[data-hitung="pendaftar"]').textContent = r.pendaftar ? "(" + r.pendaftar + ")" : "";
+  }
+
+  // ---------------------------------------------------------- Verifikasi
+  function renderVerifikasi() {
+    const el = document.querySelector('[data-panel="verifikasi"]');
+    if (!D.verifikasi.length) { el.innerHTML = '<div class="bg-white rounded-2xl p-6 text-center text-slate-500">Tidak ada konfirmasi yang menunggu. <i class="fa-regular fa-face-smile"></i></div>'; return; }
+    el.innerHTML = D.verifikasi.map((v, i) =>
+      '<article class="bg-white rounded-2xl border border-slate-100 p-4">' +
+      '<div class="flex justify-between gap-3"><div><p class="font-extrabold text-navy">' + E(v.id) + " · " + E(v.nama) + '</p><p class="text-xs text-slate-500">' + E(v.paket + " · " + v.waktu) + "</p></div>" + ELC.badge(v.statusPelanggan) + "</div>" +
+      '<p class="text-sm mt-2 bg-slate-50 rounded-lg px-3 py-2">' + E(v.keterangan || "Konfirmasi") + "</p>" +
+      '<div class="grid grid-cols-2 gap-2 mt-3 text-sm"><div><label class="text-xs text-slate-500" for="vd' + i + '">Durasi disetujui</label><select id="vd' + i + '" class="' + inputCls + '">' +
+      D.durasi.map((d) => '<option value="' + d + '"' + (d === v.durasi ? " selected" : "") + ">" + d + " bulan" + (d === v.durasi ? " (pilihan pelanggan)" : "") + "</option>").join("") +
+      '</select></div><div><p class="text-xs text-slate-500">Paid Until: ' + E(v.paidUntil) + ' →</p><p class="font-bold text-navy" id="vp' + i + '"></p><p class="text-xs text-slate-500" id="vt' + i + '"></p></div></div>' +
+      (v.statusPelanggan === "Suspend" ? '<label class="flex items-center gap-2 text-sm mt-3"><input type="checkbox" id="va' + i + '" checked class="w-4 h-4"> Aktifkan kembali layanan (status Suspend → Active)</label>' : "") +
+      '<div class="grid grid-cols-3 gap-2 mt-4"><button data-tolak="' + i + '" class="border-2 border-red-200 text-red-700 font-bold py-2.5 rounded-xl">Tolak</button>' +
+      '<button data-setujui="' + i + '" class="col-span-2 bg-navy text-white font-bold py-2.5 rounded-xl">Setujui</button></div></article>').join("");
+    D.verifikasi.forEach((v, i) => {
+      const segar = () => { const d = Number($("vd" + i).value); $("vp" + i).textContent = v.pratinjau[d]; $("vt" + i).textContent = "Total " + ELC.rupiah(v.harga * d); };
+      $("vd" + i).onchange = segar; segar();
+    });
+    el.querySelectorAll("[data-setujui]").forEach((b) => b.onclick = () => {
+      const i = Number(b.dataset.setujui), v = D.verifikasi[i], d = Number($("vd" + i).value);
+      aksi(b, { aksi: "setujui", baris: v.baris, id: v.id, durasi: d, aktifkan: $("va" + i) ? $("va" + i).checked : false },
+           "Setujui pembayaran " + v.id + " (" + v.nama + ") " + d + " bulan = " + ELC.rupiah(v.harga * d) + "?\nPaid Until baru: " + v.pratinjau[d]);
+    });
+    el.querySelectorAll("[data-tolak]").forEach((b) => b.onclick = () => {
+      const v = D.verifikasi[Number(b.dataset.tolak)];
+      aksi(b, { aksi: "tolak", baris: v.baris, id: v.id }, "Tolak konfirmasi " + v.id + " (" + v.nama + ")? Pelanggan akan menerima email penolakan.");
+    });
+  }
+
+  // ---------------------------------------------------------- Pendaftar
+  function renderPendaftar() {
+    const el = document.querySelector('[data-panel="pendaftar"]');
+    if (!D.pendaftar.length) { el.innerHTML = '<div class="bg-white rounded-2xl p-6 text-center text-slate-500">Tidak ada pendaftar baru.</div>'; return; }
+    el.innerHTML = D.pendaftar.map((r, i) => {
+      const t = r.template;
+      const wa = r.wa ? '<a class="text-green-700 font-semibold" target="_blank" rel="noopener" href="https://wa.me/62' + E(String(r.wa).replace(/^0/, "")) + '"><i class="fa-brands fa-whatsapp"></i> ' + E(r.wa) + "</a>" : "";
+      return '<article class="bg-white rounded-2xl border border-slate-100 p-4">' +
+        '<div class="flex justify-between gap-3"><div><p class="font-extrabold text-navy">' + E(r.nama) + '</p><p class="text-xs text-slate-500">' + E(r.id + " · " + r.tanggal) + "</p></div>" + ELC.badge(r.status) + "</div>" +
+        '<p class="text-sm mt-2"><strong>' + E(r.paket) + "</strong> · " + E(r.hargaTeks) + '</p><p class="text-sm text-slate-600 break-all">' + E(r.email) + "</p><p class=\"text-sm\">" + wa + "</p>" +
+        (r.status === "Pending" ? '<p class="text-xs mt-2 bg-amber-50 text-amber-900 rounded-lg px-3 py-2">Pelanggan belum menekan konfirmasi bayar. Pastikan pembayaran sudah masuk sebelum mengaktifkan.</p>' : "") +
+        (r.sudahPelanggan ? '<p class="text-xs mt-2 bg-amber-50 text-amber-900 rounded-lg px-3 py-2">Email ini sudah punya layanan ' + E(r.paket) + " yang belum berhenti. Mungkin pendaftaran ganda.</p>" : "") +
+        (!t ? '<p class="text-sm mt-3 text-red-700">Paket ini belum ada di sheet Template_Layanan, jadi email akses belum bisa dibuat.</p>' :
+        '<details class="mt-3"><summary class="cursor-pointer font-bold text-navy text-sm py-2">Aktifkan & kirim akses</summary><div class="space-y-3 pt-2">' +
+          '<div class="grid grid-cols-2 gap-2"><div><label class="text-xs text-slate-500" for="pu' + i + '">User ID</label><input id="pu' + i + '" class="' + inputCls + ' uppercase" value="' + E(D.saranUserId) + '"></div>' +
+          '<div><label class="text-xs text-slate-500" for="pp' + i + '">Paid Until</label><input id="pp' + i + '" type="date" class="' + inputCls + '" value="' + E(D.saranPaidUntil) + '"></div></div>' +
+          '<div><label class="text-xs text-slate-500" for="pd' + i + '">' + E(t.labelDetail) + (t.tombol ? " (link https://...)" : "") + '</label><textarea id="pd' + i + '" rows="' + (t.tombol ? 2 : 3) + '" class="' + inputCls + '" placeholder="' + (t.tombol ? "https://..." : "Email: ...&#10;Password: ...") + '"></textarea></div>' +
+          '<div><label class="text-xs text-slate-500" for="pi' + i + '">' + E(t.infoLabel) + ' (opsional, menggantikan isi bawaan)</label><textarea id="pi' + i + '" rows="2" class="' + inputCls + '" placeholder="' + E(t.infoBawaan || "-") + '"></textarea>' +
+          (t.placeholder ? '<p class="text-xs text-red-700 mt-1">Isi bawaan di Template_Layanan masih [ISI ...]: isi kolom ini atau lengkapi sheet-nya.</p>' : "") + "</div>" +
+          '<div class="grid grid-cols-3 gap-2"><button data-batal="' + i + '" class="border-2 border-slate-200 text-slate-700 font-bold py-2.5 rounded-xl">Batalkan</button>' +
+          '<button data-aktif="' + i + '" class="col-span-2 bg-navy text-white font-bold py-2.5 rounded-xl">Aktifkan & Kirim Email</button></div></div></details>') +
+        "</article>";
+    }).join("");
+    el.querySelectorAll("[data-aktif]").forEach((b) => b.onclick = () => {
+      const i = Number(b.dataset.aktif), r = D.pendaftar[i];
+      const body = { aksi: "aktifkan", baris: r.baris, regId: r.id, userId: $("pu" + i).value.trim(), paidUntil: $("pp" + i).value, detail: $("pd" + i).value.trim(), info: $("pi" + i).value.trim() };
+      if (!body.detail) { ELC.pesan($("galat"), r.template.labelDetail + " wajib diisi."); window.scrollTo({ top: 0 }); return; }
+      aksi(b, body, "Aktifkan " + r.nama + " sebagai " + body.userId.toUpperCase() + " (" + r.paket + ")?\nEmail akses dikirim ke " + r.email + " dan pelanggan masuk Billing_Master.");
+    });
+    el.querySelectorAll("[data-batal]").forEach((b) => b.onclick = () => {
+      const r = D.pendaftar[Number(b.dataset.batal)];
+      aksi(b, { aksi: "batal", baris: r.baris, regId: r.id }, "Tandai pendaftaran " + r.id + " (" + r.nama + ") sebagai Batal?");
+    });
+  }
+
+  // ---------------------------------------------------------- Pelanggan
+  function renderPelanggan() {
+    const q = $("cari").value.trim().toLowerCase(), f = $("filter").value;
+    const list = D.pelanggan.filter((p) => (!q || [p.id, p.nama, p.email, p.paket].join(" ").toLowerCase().includes(q)) &&
+      (!f || (f === "tempo" ? p.jatuhTempo : p.status === f)));
+    $("daftar-pelanggan").innerHTML = list.length ? list.map((p) => {
+      const i = D.pelanggan.indexOf(p);
+      return '<details class="bg-white rounded-2xl border border-slate-100"><summary class="cursor-pointer p-4 flex items-center justify-between gap-3">' +
+        '<span><span class="font-bold text-navy">' + E(p.id) + "</span> · " + E(p.nama) + '<span class="block text-xs text-slate-500">' + E(p.paket + " · s/d " + p.paidUntil) + (p.jatuhTempo ? ' · <span class="text-red-700 font-semibold">jatuh tempo</span>' : "") + "</span></span>" + ELC.badge(p.status) + "</summary>" +
+        '<div class="px-4 pb-4 space-y-3 text-sm"><p class="text-slate-600 break-all">' + E(p.email) + " · " + E(p.hargaTeks) + "/bln</p>" +
+        (p.suspendLog ? '<p class="text-xs text-slate-500 break-all">Catatan suspend: ' + E(p.suspendLog) + "</p>" : "") +
+        '<div class="flex gap-2 items-end"><div class="flex-1"><label class="text-xs text-slate-500" for="cs' + i + '">Status</label><select id="cs' + i + '" class="' + inputCls + '">' +
+        ["Active", "Suspend", "Inactive"].map((s) => '<option value="' + s + '"' + (s === p.status ? " selected" : "") + ">" + s + "</option>").join("") +
+        '</select></div><button data-status="' + i + '" class="bg-navy text-white font-bold px-4 py-2.5 rounded-xl">Simpan</button></div>' +
+        '<div class="flex gap-2 items-end"><div class="flex-1"><label class="text-xs text-slate-500" for="cp' + i + '">Paid Until</label><input id="cp' + i + '" type="date" class="' + inputCls + '" value="' + E(p.paidKey) + '"></div>' +
+        '<button data-paid="' + i + '" class="bg-navy text-white font-bold px-4 py-2.5 rounded-xl">Simpan</button></div>' +
+        '<p class="text-xs text-slate-500">Suspend mengirim email penangguhan. Inactive mengirim email Goodbye' + (p.goodbye ? " (sudah pernah terkirim, tidak dikirim lagi)" : "") + ".</p></div></details>";
+    }).join("") : '<p class="text-center text-slate-500 py-6">Tidak ada pelanggan yang cocok.</p>';
+    document.querySelectorAll("[data-status]").forEach((b) => b.onclick = () => {
+      const p = D.pelanggan[Number(b.dataset.status)], s = $("cs" + b.dataset.status).value;
+      if (s === p.status) return;
+      const ket = s === "Suspend" ? "\nEmail penangguhan akan dikirim." : s === "Inactive" ? "\nEmail Goodbye akan dikirim (jika belum pernah)." : "";
+      aksi(b, { aksi: "status", baris: p.baris, id: p.id, status: s }, "Ubah status " + p.id + " (" + p.nama + "): " + p.status + " → " + s + "?" + ket);
+    });
+    document.querySelectorAll("[data-paid]").forEach((b) => b.onclick = () => {
+      const p = D.pelanggan[Number(b.dataset.paid)], t = $("cp" + b.dataset.paid).value;
+      if (!t) return;
+      aksi(b, { aksi: "paiduntil", baris: p.baris, id: p.id, tanggal: t }, "Ubah Paid Until " + p.id + " dari " + p.paidUntil + " menjadi " + t.split("-").reverse().join("/") + "?");
+    });
+  }
+  $("cari").oninput = () => D && renderPelanggan();
+  $("filter").onchange = () => D && renderPelanggan();
+
+  async function muat() {
+    try {
+      D = await ELC.api("/api/admin");
+      renderRingkasan(); renderVerifikasi(); renderPendaftar(); renderPelanggan();
+      bukaTab(tabAktif);
+    } catch (e) {
+      if (e.status === 401) { location.replace("/masuk?ke=/admin"); return; }
+      ELC.pesan($("galat"), e.message);
+    }
+  }
+  $("segarkan").onclick = async () => { ELC.sibuk($("segarkan"), true, "Memuat"); await muat(); ELC.sibuk($("segarkan"), false); };
+  bukaTab(tabAktif);
+  await muat();
+})();
+</script>
+</body>
+</html>
