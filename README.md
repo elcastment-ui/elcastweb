@@ -15,7 +15,19 @@ Satu web di Vercel yang menggantikan halaman web app Google Apps Script (GAS) un
 | `/konfirmasi?id=...` | Publik | Konfirmasi bayar dengan **User ID** (pelanggan, bisa pilih 1/3/6/9/12 bulan) atau **Registration ID** (pendaftar baru) |
 | `/masuk` | Semua | Login dengan kode 6 angka yang dikirim ke email (tanpa password) |
 | `/akun` | Pelanggan | Status layanan & tanggal aktif, peringatan jatuh tempo, Bayar/Perpanjang, riwayat pembayaran, status konfirmasi |
-| `/admin` | Admin | Ringkasan · **Verifikasi** (setujui 1–12 bulan / tolak) · **Pendaftar** (isi link/akun → aktifkan & kirim email, otomatis masuk Billing_Master) · **Pelanggan** (cari, ubah status, ubah Paid Until) |
+| `/admin` | Admin | Lihat tabel menu Admin di bawah |
+
+### Menu Admin
+
+| Menu | Isi |
+|---|---|
+| **Ringkasan** | Pendapatan bulan ini, grafik pendapatan 6 bulan (dari Payment_History), pelanggan aktif per layanan, daftar *perlu perhatian* (jatuh tempo / lewat batas suspend) |
+| **Verifikasi** | Setujui 1–12 bulan (pratinjau Paid Until baru) atau tolak; aktifkan kembali pelanggan Suspend |
+| **Pendaftar** | Isi link/akun → aktifkan & kirim email; otomatis masuk Billing_Master dan mengurangi slot |
+| **Pelanggan** | Cari & filter, ubah status, ubah Paid Until, **edit nama/email/iuran**, **tambah pelanggan manual** (tanpa email) |
+| Lainnya → **Layanan & Harga** | Ubah harga (opsional terapkan ke pelanggan aktif), **buka/tutup** pendaftaran, **slot** tersedia, QRIS khusus, isi email akses; **tambah layanan baru** |
+| Lainnya → **Log Aktivitas** | 150 aksi admin terakhir (sheet `Web_Log`) |
+| Lainnya → **Pengaturan** | Mode suspend otomatis GAS (uji coba / aktif), link QRIS utama, daftar admin |
 
 ## Cara kerjanya bersama sistem lama
 
@@ -24,7 +36,8 @@ Satu web di Vercel yang menggantikan halaman web app Google Apps Script (GAS) un
 - **Ubah status di web mengirim email sendiri**, karena trigger onEdit GAS tidak berjalan untuk perubahan dari API:
   - Suspend: email penangguhan + penanda kolom M (format V3). Kalau email gagal, job harian GAS mengulangnya.
   - Inactive: email Goodbye + kolom L.
-- **Kolom tidak digeser.** Billing_Confirmation mendapat kolom H (durasi pilihan pelanggan), dan GAS tidak membaca kolom itu. Sheet baru `Web_Login` dibuat otomatis di file Billing untuk kode login (disimpan sebagai hash).
+- **Kolom tidak digeser.** Kolom tambahan hanya di sebelah kanan dan tidak dibaca GAS: Billing_Confirmation **H** (durasi pilihan pelanggan), Paket_Pricing **D Status** (Buka/Tutup) dan **E Slot** (kosong = tanpa batas). Sheet baru dibuat otomatis di file Billing: `Web_Login` (kode login, disimpan sebagai hash) dan `Web_Log` (log aktivitas admin).
+- **Mode suspend** di Pengaturan menulis `AutoSuspendMode` di sheet Settings Billing, yaitu nilai yang dibaca job harian GAS V3.
 
 ## Langkah pemasangan (sekali saja)
 
@@ -66,6 +79,14 @@ https://elcastment.vercel.app/konfirmasi
 ```
 Tombol "Konfirmasi Sudah Bayar" di email tagihan rutin dan reminder dari GAS pun akan membuka web baru (`/konfirmasi?id=EL0024`). **Jangan** mengubah webhook Telegram: webhook itu tetap ke GAS.
 
+### 4b. Gambar QRIS & logo (agar tampil untuk semua pelanggan)
+Link gambar Drive berbentuk `lh3.googleusercontent.com/u/0/d/...` **hanya tampil bagi pemilik akun yang sedang login**, sehingga rusak di email pelanggan dan mode Incognito.
+- **Logo email** kini diambil dari web sendiri (`/assets/img/logo-elcastment.png`). Tidak perlu diubah.
+- **QRIS** sudah disertakan di `public/assets/img/qris.png` (800×1000, isi QR diperiksa sama dengan aslinya). Setelah deploy, cukup buka **Admin → Lainnya → Pengaturan → "Pakai QRIS yang tersimpan di web" → Simpan QRIS**, atau isi manual:
+  - di sheet **Settings** (kedua file), isi `QrisURL` = `https://elcastment.vercel.app/assets/img/qris.png`, dan `LogoURL` = `https://elcastment.vercel.app/assets/img/logo-elcastment.png` (dipakai email dari GAS);
+  - di **Paket_Pricing**, kosongkan kolom C (QR) atau isi dengan alamat yang sama. Kolom ini diprioritaskan di atas Settings.
+- **Alternatif tanpa unggah file:** di Google Drive, bagikan file QRIS ke **"Siapa saja yang memiliki link"**. Web otomatis mengubah link `/u/0/d/ID` menjadi bentuk publik `/d/ID`, tetapi email dari GAS tetap perlu memakai link publik tersebut di Settings.
+
 ### 5. Uji setelah deploy
 1. Buka `/masuk` dengan email admin, lalu cek apakah kode masuk diterima di email.
 2. Di `/admin`, cek apakah angka ringkasan cocok dengan sheet.
@@ -74,15 +95,15 @@ Tombol "Konfirmasi Sudah Bayar" di email tagihan rutin dan reminder dari GAS pun
 
 ## Pengujian yang sudah dijalankan
 
-- `node tests/run.js` → **26/26 lulus**. Semua endpoint diuji terhadap emulator Google Sheets API, dengan Gmail dan Telegram tiruan. Cakupannya: pendaftaran, konfirmasi, login OTP (batas percobaan, kedaluwarsa, cookie palsu), isolasi data antar-pelanggan, hak admin, verifikasi dan approve ganda, aktivasi pendaftar, ubah status, kesamaan perhitungan dengan V3, dan escape HTML. Tujuh mutasi sengaja pada pengaman penting semuanya tertangkap.
-- `node tests/browser.js` → **6/6 lulus**. Alur lengkap dijalankan di Chromium ukuran HP (390×844), tanpa error JavaScript.
+- `node tests/run.js` → **33/33 lulus**. Semua endpoint diuji terhadap emulator Google Sheets API, dengan Gmail dan Telegram tiruan. Cakupannya: pendaftaran, konfirmasi, login OTP (batas percobaan, kedaluwarsa, cookie palsu), isolasi data antar-pelanggan, hak admin, verifikasi dan approve ganda, aktivasi pendaftar, ubah status, kesamaan perhitungan dengan V3, dan escape HTML. Tujuh mutasi sengaja pada pengaman penting semuanya tertangkap.
+- `node tests/browser.js` → **7/7 lulus**. Alur lengkap dijalankan di Chromium ukuran HP (390×844), tanpa error JavaScript.
 - **Belum diuji dengan Google Sheets, Gmail, dan Vercel sungguhan.** Lakukan langkah 5 di atas. Tampilan juga belum diperiksa dengan styling Tailwind karena CDN tidak bisa diakses dari lingkungan uji.
 
 ## Batasan & catatan
 
 - **Gmail** membatasi sekitar 500 email/hari. Ini cukup untuk skala sekarang.
 - **Approve bersamaan.** Kalau dua admin menekan Setujui untuk konfirmasi yang sama di web dan Telegram pada detik yang sama, keduanya bisa lolos karena Sheets API tidak punya lock bersama dengan GAS. Peluangnya kecil; cek Payment_History bila ada invoice ganda.
-- **Belum ada:** unggah bukti bayar, menu Harga & Layanan, dashboard pendapatan, log aktivitas. Semuanya untuk tahap berikutnya. Sementara itu, harga diubah langsung di sheet `Paket_Pricing`.
+- **Belum ada:** unggah bukti bayar oleh pelanggan, ekspor laporan, dan penambahan slot otomatis saat pelanggan berhenti. Slot diatur manual di Layanan & Harga.
 - **Harga di halaman beranda masih statis.** Form daftar sudah mengambil harga dari `Paket_Pricing`. Apple Music di beranda tertulis "Rp25.000 / 3 bulan", sedangkan sheet berisi 25.000 per bulan, jadi samakan salah satunya.
 - **Pendaftar yang diaktifkan sebelum tanggal 25** akan disarankan Paid Until tanggal 25 bulan berjalan (logika V3). Ubah tanggal di form aktivasi bila perlu.
 - **Halaman web app GAS lama** masih bisa dibuka untuk email lama, dan boleh dibiarkan.
